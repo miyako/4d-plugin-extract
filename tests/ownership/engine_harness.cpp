@@ -768,9 +768,17 @@ std::map<std::string, Test> tests() {
         return no_leaks() && ok;
     };
     t["control_init_deinit"] = [] {
+        /* PDFium/GMime/cmark are no longer initialised from kInitPlugin
+           (issue #19): an installed-but-unused plugin must do no third-party
+           initialisation at load or init time. They now initialise on the
+           first Extract call and are torn down at kDeinitPlugin. */
         PluginBlock block; block.fParameters = 0; block.fResult = 0; block.fData = 0;
         PluginMain(kInitPlugin, &block);
-        bool ok = check(g_stub.lib_inits == 2, "libraries initialised");
+        bool ok = check(g_stub.lib_inits == 0, "init selector does no third-party initialisation");
+        Obj *r = run_extract(input_type_txt, 0, nullptr);
+        ok = check(r != nullptr, "first Extract returns a result object") && ok;
+        if(r) release_object(r);
+        ok = check(g_stub.lib_inits == 2, "libraries initialised on first Extract") && ok;
         PluginMain(kDeinitPlugin, &block);
         ok = check(g_stub.lib_inits == 0, "libraries shut down") && ok;
         return no_leaks() && ok;

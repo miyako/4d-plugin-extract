@@ -30,6 +30,10 @@ tests/ownership/run.sh "$base" baseline           # named defects must fail, con
   never cleared.
 - `file_object_to_data` is **dormant** (it has no caller). It is tested
   directly.
+- PDFium/GMime/cmark are initialised on the first `Extract` call, not from
+  `kInitPlugin` (issue #19). `control_init_deinit` therefore fails against
+  sources from before that change and is listed in
+  `EXPECTED_BASELINE_FAILURES`.
 
 ## Limits
 

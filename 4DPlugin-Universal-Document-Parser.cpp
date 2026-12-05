@@ -19,14 +19,63 @@ static std::shared_mutex gchunker_mutex;
     HMODULE ghmodule;
 #endif
 
-static void OnStartup() {
-    FPDF_InitLibrary();
+// PDFium/GMime/cmark used to be initialised from kInitPlugin, i.e. while 4D
+// was still starting up and loading plugins. On Windows on ARM64 (x64 code
+// runs under the Prism emulator) that made 4D.exe crash at startup as soon as
+// the plugin was present in PlugIns/, even when Extract was never called -
+// see issue #19. Everything heavy is now deferred to the first Extract call:
+// a plugin that is installed but unused does nothing at load or init time.
+static std::once_flag gstartup_once;
+static std::atomic<bool> gstarted{false};
 #ifdef _WIN32
-    ghmodule = LoadLibrary(L"Riched20.dll");
+// The pdfium.dll import is delay-loaded (see Name.vcxproj), so the loader no
+// longer maps it while 4D starts. Load it explicitly on first use and record
+// whether that succeeded: if the DLL is missing, PDF extraction must fail
+// gracefully instead of hitting the delay-load helper's unhandled exception.
+// It is resolved by absolute path next to this .4DX, because the standard
+// LoadLibrary search does not include the loading plugin's own directory.
+static std::atomic<bool> gpdfium_available{false};
+
+static HMODULE load_pdfium_dll() {
+    HMODULE self = NULL;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            (LPCWSTR)&load_pdfium_dll, &self))
+        return NULL;
+    wchar_t path[MAX_PATH];
+    DWORD n = GetModuleFileNameW(self, path, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return NULL;
+    wchar_t *slash = wcsrchr(path, L'\\');
+    if (!slash) return NULL;
+    if ((size_t)(slash - path) + wcslen(L"pdfium.dll") + 1 > MAX_PATH) return NULL;
+    wcscpy(slash + 1, L"pdfium.dll");
+    return LoadLibraryW(path);
+}
 #endif
-    
-    g_mime_init();
-    cmark_gfm_core_extensions_ensure_registered();
+
+bool pdfium_runtime_available() {
+#ifdef _WIN32
+    return gpdfium_available.load(std::memory_order_acquire);
+#else
+    return true;
+#endif
+}
+
+static void ensure_initialized() {
+    std::call_once(gstartup_once, []() {
+#ifdef _WIN32
+        gpdfium_available.store(load_pdfium_dll() != NULL,
+                                std::memory_order_release);
+#endif
+        if (pdfium_runtime_available()) FPDF_InitLibrary();
+#ifdef _WIN32
+        ghmodule = LoadLibrary(L"Riched20.dll");
+#endif
+        
+        g_mime_init();
+        cmark_gfm_core_extensions_ensure_registered();
+        gstarted.store(true, std::memory_order_release);
+    });
 }
 
 void PluginMain(PA_long32 selector, PA_PluginParameters params) {
@@ -37,7 +86,8 @@ void PluginMain(PA_long32 selector, PA_PluginParameters params) {
         {
             case kInitPlugin :
             case kServerInitPlugin :
-                OnStartup();
+                // no third-party initialisation here anymore: see the note
+                // above ensure_initialized() (issue #19)
                 break;
              
             case kDeinitPlugin :
@@ -529,6 +579,8 @@ void Extract(PA_PluginParameters params) {
     // already defaulted to success:false for the exception path.
     try {
 
+    ensure_initialized();
+
     input_type  it = (input_type) PA_GetLongParameter(params, 1);
     output_type ot = (output_type)PA_GetLongParameter(params, 2);
     
@@ -761,8 +813,13 @@ static void OnExit() {
     }
 #endif
     
-    FPDF_DestroyLibrary();
-    g_mime_shutdown();
+    // pairing with ensure_initialized(): without a first Extract call there is
+    // nothing to tear down (and FPDF_DestroyLibrary without an init would be
+    // unpaired)
+    if (gstarted.load(std::memory_order_acquire)) {
+        if (pdfium_runtime_available()) FPDF_DestroyLibrary();
+        g_mime_shutdown();
+    }
 }
 
 void ob_append_s(PA_CollectionRef c, const std::string& value) {

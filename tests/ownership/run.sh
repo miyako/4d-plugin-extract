@@ -32,6 +32,10 @@ defect_ob_get_n_wrong_kind_not_cleared
 defect_ob_get_o_reference_not_released
 defect_object_to_path_folder_not_cleared
 guard_dormant_file_object_to_data_size_error
+# lifecycle change (issue #19): the fixed sources initialise PDFium/GMime/cmark
+# on the first Extract, not at kInitPlugin - this control fails against sources
+# from before that change, where kInitPlugin did the initialisation
+control_init_deinit
 guard_ob_get_error_result_untouched
 guard_object_to_path_path_error
 guard_object_to_path_platform_path_error

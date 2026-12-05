@@ -36,6 +36,9 @@
 #include <stdexcept>
 #include <functional>
 #include <shared_mutex>
+#include <mutex>
+#include <atomic>
+#include <cwchar>
 
 #include <stdio.h>
 #include <stdlib.h>
