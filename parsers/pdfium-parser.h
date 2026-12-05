@@ -63,6 +63,7 @@
 #include "tokenizers_cpp.h"
 #include "4DPlugin-Universal-Document-Parser.h"
 
+bool pdfium_runtime_available();
 extern bool pdfium_parse_data(std::vector<uint8_t>& data, PA_ObjectRef obj,
                               output_type mode,
                               int max_paragraph_length,
