@@ -250,6 +250,22 @@ static void processMessage(GMimeObject *parent, GMimeObject *part, gpointer user
     
 }
 
+static PA_ObjectRef address_node(const Json::Value& headers, const char *label) {
+    PA_ObjectRef node = PA_CreateObject();
+    std::string name, address;
+    if (headers.isObject()) {
+        const Json::Value& list = headers[label];
+        if (list.isArray() && !list.empty() && list[0].isObject()) {
+            const Json::Value& first = list[0];
+            if (first["name"].isString()) name = first["name"].asString();
+            if (first["addr"].isString()) address = first["addr"].asString();
+        }
+    }
+    ob_set_s(node, L"name", name.c_str());
+    ob_set_s(node, L"address", address.c_str());
+    return node;
+}
+
 static void document_to_json(Document& document,
                              PA_ObjectRef documentNode,
                              output_type mode,
@@ -327,44 +343,18 @@ static void document_to_json(Document& document,
             ob_set_s(metaNode, "subject", document.subject.c_str());
 
             
-            Json::Value h = document.headers["from"];
-//            h["string"].asString().c_str();
-//            h["encoded_string"].asString().c_str();
-//            h["idn_addr"].asString().c_str();
-            PA_ObjectRef fromNode = PA_CreateObject();
-            ob_set_s(fromNode, L"name", h["name"].asString().c_str());
-            ob_set_s(fromNode, L"address", h["addr"].asString().c_str());
-            ob_set_o(metaNode, "from", fromNode);
-            
-            h = document.headers["sender"];
-            PA_ObjectRef senderNode = PA_CreateObject();
-            ob_set_s(senderNode, L"name", h["name"].asString().c_str());
-            ob_set_s(senderNode, L"address", h["addr"].asString().c_str());
-            ob_set_o(metaNode, "sender", senderNode);
-            
-            h = document.headers["replyTo"];
-            PA_ObjectRef replyToNode = PA_CreateObject();
-            ob_set_s(replyToNode, L"name", h["name"].asString().c_str());
-            ob_set_s(replyToNode, L"address", h["addr"].asString().c_str());
-            ob_set_o(metaNode, "replyTo", replyToNode);
-            
-            h = document.headers["bcc"];
-            PA_ObjectRef bccNode = PA_CreateObject();
-            ob_set_s(bccNode, L"name", h["name"].asString().c_str());
-            ob_set_s(bccNode, L"address", h["addr"].asString().c_str());
-            ob_set_o(metaNode, "bcc", bccNode);
-
-            h = document.headers["cc"];
-            PA_ObjectRef ccNode = PA_CreateObject();
-            ob_set_s(ccNode, L"name", h["name"].asString().c_str());
-            ob_set_s(ccNode, L"address", h["addr"].asString().c_str());
-            ob_set_o(metaNode, "cc", ccNode);
-
-            h = document.headers["to"];
-            PA_ObjectRef toNode = PA_CreateObject();
-            ob_set_s(toNode, L"name", h["name"].asString().c_str());
-            ob_set_s(toNode, L"address", h["addr"].asString().c_str());
-            ob_set_o(metaNode, "to", toNode);
+            // getAddress() stores each address header as an array of
+            // {string, encoded_string, addr, idn_addr, name}; meta keeps one
+            // {name; address} object per header, like the .msg output, from
+            // the header's first address. Indexing the array itself with a
+            // key made jsoncpp throw, so EML in this format always returned
+            // success:false.
+            ob_set_o(metaNode, "from",    address_node(document.headers, "from"));
+            ob_set_o(metaNode, "sender",  address_node(document.headers, "sender"));
+            ob_set_o(metaNode, "replyTo", address_node(document.headers, "replyTo"));
+            ob_set_o(metaNode, "bcc",     address_node(document.headers, "bcc"));
+            ob_set_o(metaNode, "cc",      address_node(document.headers, "cc"));
+            ob_set_o(metaNode, "to",      address_node(document.headers, "to"));
 
             ob_set_o(documentNode, L"meta", metaNode);
             
