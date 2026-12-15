@@ -17,14 +17,48 @@ int32_t gpadtoken_id;
 static std::shared_mutex gchunker_mutex;
 #ifdef _WIN32
     HMODULE ghmodule;
+
+// GLib, GObject and GIO are linked statically on Windows, from libraries that
+// were built with their DllMain renamed to glib_DllMain / gobject_DllMain /
+// gio_DllMain. In a GLib DLL the loader calls these; linked into the .4DX,
+// nothing did, so GLib's thread/clock/quark state and the GObject type system
+// were never initialised and the first GLib call that needed them -
+// g_mime_init() - crashed with 0xC0000005 in ntdll.dll. That is issue #19: it
+// happened on native x64 as well as on ARM64, at kInitPlugin up to 1.0.3 and
+// at the first Extract call in 1.0.4. Forward the loader notifications to
+// them exactly as the GLib DLLs would receive them: attach in dependency
+// order, detach in reverse. (libolecf.lib also carries a DllMain; it is not
+// linked, because this definition satisfies the CRT's reference.)
+extern "C" {
+    BOOL WINAPI glib_DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved);
+    BOOL WINAPI gobject_DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved);
+    BOOL WINAPI gio_DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved);
+}
+
+BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
+    switch (fdwReason) {
+        case DLL_PROCESS_ATTACH:
+        case DLL_THREAD_ATTACH:
+            glib_DllMain(hinstDLL, fdwReason, lpvReserved);
+            gobject_DllMain(hinstDLL, fdwReason, lpvReserved);
+            gio_DllMain(hinstDLL, fdwReason, lpvReserved);
+            break;
+        case DLL_THREAD_DETACH:
+        case DLL_PROCESS_DETACH:
+            gio_DllMain(hinstDLL, fdwReason, lpvReserved);
+            gobject_DllMain(hinstDLL, fdwReason, lpvReserved);
+            glib_DllMain(hinstDLL, fdwReason, lpvReserved);
+            break;
+    }
+    return TRUE;
+}
 #endif
 
-// PDFium/GMime/cmark used to be initialised from kInitPlugin, i.e. while 4D
-// was still starting up and loading plugins. On Windows on ARM64 (x64 code
-// runs under the Prism emulator) that made 4D.exe crash at startup as soon as
-// the plugin was present in PlugIns/, even when Extract was never called -
-// see issue #19. Everything heavy is now deferred to the first Extract call:
-// a plugin that is installed but unused does nothing at load or init time.
+// PDFium/GMime/cmark used to be initialised from kInitPlugin. Everything heavy
+// is deferred to the first Extract call: a plugin that is installed but unused
+// does no third-party work at init time. (Issue #19 was first blamed on this
+// and on the ARM64 emulator; the actual cause is the GLib initialisation
+// above.)
 static std::once_flag gstartup_once;
 static std::atomic<bool> gstarted{false};
 #ifdef _WIN32
