@@ -24,7 +24,7 @@
 
 #if 0 /*HAVE_VISIBILITY*/ && BUILDING_LIBICONV
 #define LIBICONV_DLL_EXPORTED __attribute__((__visibility__("default")))
-#elif defined(_WIN32) && 1 /*LIBICONV_DYNAMIC*/
+#elif defined(_WIN32) && 0 /*LIBICONV_DYNAMIC*/
   #if defined(libiconv_EXPORTS)
     #define LIBICONV_DLL_EXPORTED __declspec(dllexport)
   #else
